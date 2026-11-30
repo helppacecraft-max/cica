@@ -50,8 +50,8 @@ def cmd_convert(a) -> int:
 
 
 def cmd_validate(a) -> int:
-    load_plugins(a.plugins)
     try:
+        load_plugins(a.plugins)
         cfg = load_project_file(a.config)
     except ConfigError as e:
         _p(f"INVALID: {e}")
@@ -151,8 +151,8 @@ def cmd_serve(a) -> int:
 def cmd_contract(a) -> int:
     from .contract import run_cases
 
-    load_plugins(a.plugins)
     try:
+        load_plugins(a.plugins)
         cfg = load_project_file(a.config)
     except ConfigError as e:
         _p(f"INVALID: {e}")
@@ -188,8 +188,8 @@ def cmd_check(a) -> int:
     if env is None:
         return 1
     cdir = a.config_dir or env.get("WRAPPER_CONFIG_DIR", "configs")
-    load_plugins(env.get("WRAPPER_PLUGINS"))
     try:
+        load_plugins(env.get("WRAPPER_PLUGINS"))
         cfgs = load_config_dir(cdir)
     except ConfigError as e:
         _p(f"MAPPING CONFIG INVALID ({cdir}):\n{e}")

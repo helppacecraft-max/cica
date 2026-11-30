@@ -5,7 +5,7 @@ Four levels, cheapest first. **Levels 1–3 prove the software works. Only level
 
 | Level | Needs the upstream? | Proves | Time |
 |---|---|---|---|
-| 1. Automated suite | no | engine, converter, API behave as designed (208 tests) | 10 s |
+| 1. Automated suite | no | engine, converter, API behave as designed (211 tests) | 10 s |
 | 2. `selftest` | no | whole pipeline works on sample data | 5 s |
 | 3. Manual run vs mock upstream | no | you can operate it; failure behaviour visible | 15 min |
 | 4. Verify against the real upstream | **yes** | **field paths and values are correct** | your sign-off |
@@ -42,7 +42,7 @@ planner (minimum calls, ordering); executor (retries, 404 vs 5xx, partial line f
 path-injection attempts, response_root, discovery modes); API (strict mode, auth, multi-project,
 readiness, reload keeps old config on bad new one); contract-test and `validate --samples`.
 
-All green ⇒ exit code 0 and `208 passed` (the number grows as tests are added).
+All green ⇒ exit code 0 and `211 passed` (the number grows as tests are added).
 
 ## 2. `selftest`
 

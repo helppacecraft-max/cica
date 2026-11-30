@@ -26,7 +26,7 @@ python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\
 pip install -e ".[dev]"
 
 api-wrapper selftest            # sample sheet -> YAML -> wrapper -> fake upstream, with assertions
-pytest                             # full automated suite (208 tests)
+pytest                             # full automated suite (211 tests)
 ```
 
 Try the real workflow on the built-in sample sheet:
@@ -108,6 +108,7 @@ Then follow [docs/EXCEL_TO_CONFIG.md](docs/EXCEL_TO_CONFIG.md) → [docs/TESTING
 | Doc | Read it to… |
 |---|---|
 | [docs/SETUP.md](docs/SETUP.md) | know **what to configure, where and when** (mapping vs `.env` vs request), step by step, plus "I changed X — what do I touch?" |
+| [docs/DEVELOPING.md](docs/DEVELOPING.md) | find **which file to change** for a bug fix or enhancement: task → file → test table, recipes, house rules |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | understand the structure, request lifecycle, response contract, design decisions and **known limits** |
 | [docs/EXCEL_TO_CONFIG.md](docs/EXCEL_TO_CONFIG.md) | know the sheet layout expected, how rows become config, the overrides file, every warning code |
 | [docs/CONFIG_REFERENCE.md](docs/CONFIG_REFERENCE.md) | hand-write or review a `mapping.yml` |
@@ -123,6 +124,6 @@ src/api_wrapper/
   api/         app.py  schemas.py                                       FastAPI app
   contract.py  mock_upstream.py  sample/  cli.py  settings.py
 configs/<project>/mapping.yml                                          one directory per project
-tests/                                                                   208 tests
+tests/                                                                   211 tests
 .env.example                                                             template for the connection settings (copy to .env)
 ```
