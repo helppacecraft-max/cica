@@ -4,7 +4,7 @@ import copy
 
 import pytest
 
-from facets_wrapper.config.loader import ConfigError, parse_config
+from api_wrapper.config.loader import ConfigError, parse_config
 
 BASE = {
     "project": "t",
@@ -93,3 +93,50 @@ def test_all_errors_reported_at_once():
     f = [{"name": "A B", "group": "g", "source": "nope", "path": "$.A"}]
     msg = errors(mk(fields=f, sources={"s": {"path": "no-slash"}}))
     assert msg.count("\n") >= 2
+
+
+# ---- plugins ---------------------------------------------------------------------------------
+def test_plugin_in_current_folder_is_importable_and_its_transform_works(tmp_path, monkeypatch):
+    from api_wrapper.config.loader import load_plugins
+    from api_wrapper.engine.extract import extract_field
+    from api_wrapper.config.models import FieldConfig
+
+    (tmp_path / "plug_digits.py").write_text(
+        "from api_wrapper.engine.transforms import register_transform\n"
+        "@register_transform('plug_digits_only')\n"
+        "def f(v): return ''.join(c for c in str(v) if c.isdigit()) or None\n")
+    monkeypatch.chdir(tmp_path)
+    assert load_plugins("plug_digits") == ["plug_digits"]
+    f = FieldConfig(name="p", group="g", source="s", path="$.P", transform="plug_digits_only")
+    assert extract_field(f, {"P": "(555) 010-9999"}).value == "5550109999"
+    # and the config validator now accepts the transform name
+    d = copy.deepcopy(BASE)
+    d["fields"][0]["transform"] = "plug_digits_only"
+    assert parse_config(d).fields[0].transform == "plug_digits_only"
+
+
+def test_missing_or_broken_plugin_gives_a_clear_error_not_a_traceback(tmp_path, monkeypatch):
+    from api_wrapper.config.loader import load_plugins
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ConfigError, match="not found.*folder you run"):
+        load_plugins("no_such_plugin_xyz")
+    (tmp_path / "plug_broken.py").write_text("raise RuntimeError('boom')\n")
+    with pytest.raises(ConfigError, match="failed to load: RuntimeError"):
+        load_plugins("plug_broken")
+    (tmp_path / "plug_dep.py").write_text("import a_dependency_that_is_not_installed_xyz\n")
+    with pytest.raises(ConfigError, match="missing dependency: a_dependency_that_is_not_installed_xyz"):
+        load_plugins("plug_dep")
+
+
+def test_cli_reports_a_bad_plugin_cleanly(converted, tmp_path, capsys, monkeypatch):
+    from api_wrapper.cli import main
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("WRAPPER_PLUGINS", "no_such_plugin_xyz")
+    assert main(["check", "--config-dir", str(converted[1]), "--env-file", str(tmp_path / "e.env")]) == 1   # explicit missing file first
+    capsys.readouterr()
+    (tmp_path / "e.env").write_text("WRAPPER_PLUGINS=no_such_plugin_xyz\n")
+    assert main(["check", "--config-dir", str(converted[1]), "--env-file", str(tmp_path / "e.env")]) == 1
+    out = capsys.readouterr().out
+    assert "MAPPING CONFIG INVALID" in out and "no_such_plugin_xyz" in out and "Traceback" not in out
+    assert main(["validate", "--config", str(converted[2]), "--plugins", "no_such_plugin_xyz"]) == 1
+    assert "not found" in capsys.readouterr().out

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -80,9 +82,25 @@ def load_config_dir(config_dir: str | Path) -> dict[str, ProjectConfig]:
 
 
 def load_plugins(modules: str | None) -> list[str]:
-    """Import plugin modules (comma separated) so they can register custom transforms."""
+    """Import plugin modules (comma separated) so they can register custom transforms.
+
+    The current working directory is made importable (appended, so it can never shadow an installed
+    package), so a ``my_transforms.py`` next to your ``.env`` just works. Any failure becomes a clear
+    ConfigError instead of a traceback."""
+    names = [m.strip() for m in (modules or "").split(",") if m.strip()]
+    if names and os.getcwd() not in sys.path:
+        sys.path.append(os.getcwd())
     loaded: list[str] = []
-    for name in [m.strip() for m in (modules or "").split(",") if m.strip()]:
-        importlib.import_module(name)
+    for name in names:
+        try:
+            importlib.import_module(name)
+        except ModuleNotFoundError as e:
+            if e.name == name or (e.name and name.startswith(e.name + ".")):
+                raise ConfigError(
+                    [f"plugin module {name!r} not found (WRAPPER_PLUGINS). Put {name.replace('.', '/')}.py in the folder you run "
+                     "api-wrapper from, or install it as a package."], "WRAPPER_PLUGINS") from None
+            raise ConfigError([f"plugin module {name!r} imports a missing dependency: {e.name}"], "WRAPPER_PLUGINS") from None
+        except Exception as e:  # a plugin with a bug must not surface as a raw traceback
+            raise ConfigError([f"plugin module {name!r} failed to load: {type(e).__name__}: {e}"], "WRAPPER_PLUGINS") from None
         loaded.append(name)
     return loaded
