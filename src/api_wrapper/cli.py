@@ -4,6 +4,7 @@
   validate       check a config; optionally check every field path against real sample responses
   serve          run the wrapper API
   contract-test  replay recorded real responses, compare with human-verified expected output
+  check          show what is configured / missing per project (no network, no secrets shown)
   probe          one real call to the upstream: test credentials, see the JSON structure (no values printed)
   mock-upstream  run a fake upstream generated from a config (for local end-to-end testing)
   sample         write a sample workbook + overrides to try the workflow
@@ -109,21 +110,37 @@ def _check_samples(cfg, sdir: Path, strict: bool) -> int:
     return 0
 
 
+def _environ(a):
+    """Real environment + optional .env file (./.env is used automatically if it exists)."""
+    from .envfile import EnvFileError, load_environ
+
+    try:
+        env, used = load_environ(getattr(a, "env_file", None))
+    except EnvFileError as e:
+        _p(f"ERROR: {e}")
+        return None
+    if used:
+        _p(f"(settings from {used}; real environment variables take precedence)")
+    return env
+
+
 def cmd_serve(a) -> int:
     import logging
-    import os
 
     import uvicorn
 
-    logging.basicConfig(level=os.environ.get("WRAPPER_LOG_LEVEL", "INFO").upper(),
+    env = _environ(a)
+    if env is None:
+        return 1
+    logging.basicConfig(level=env.get("WRAPPER_LOG_LEVEL", "INFO").upper(),
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
     from .api.app import create_app
 
     try:
-        app = create_app(a.config_dir)
+        app = create_app(a.config_dir, environ=env)
         # fail fast: surface config errors before binding the port
-        load_config_dir(a.config_dir or "configs")
+        load_config_dir(a.config_dir or env.get("WRAPPER_CONFIG_DIR", "configs"))
     except ConfigError as e:
         _p(f"Refusing to start: {e}")
         return 1
@@ -157,11 +174,55 @@ def cmd_contract(a) -> int:
 
 
 def cmd_probe(a) -> int:
-    import os
-
     from .probe import run_probe
 
-    return run_probe(a.project, a.path, dict(os.environ), a.save)
+    env = _environ(a)
+    return 1 if env is None else run_probe(a.project, a.path, env, a.save)
+
+
+def cmd_check(a) -> int:
+    """Show, per project, what is configured and what is missing. No network calls; secrets only as set / NOT set."""
+    from .settings import env_key, load_project_env, mask_url
+
+    env = _environ(a)
+    if env is None:
+        return 1
+    cdir = a.config_dir or env.get("WRAPPER_CONFIG_DIR", "configs")
+    load_plugins(env.get("WRAPPER_PLUGINS"))
+    try:
+        cfgs = load_config_dir(cdir)
+    except ConfigError as e:
+        _p(f"MAPPING CONFIG INVALID ({cdir}):\n{e}")
+        return 1
+    if not cfgs:
+        _p(f"No projects found in '{cdir}' (expected <dir>/<project>/mapping.yml). Run `api-wrapper convert` first.")
+        return 1
+    bad = 0
+    yes = lambda b: "set" if b else "NOT set"  # noqa: E731
+    for name, cfg in cfgs.items():
+        e = load_project_env(name, env)
+        probs = e.problems()
+        bad += bool(probs)
+        _p(f"\nProject '{name}'  (mapping v{cfg.version}: {len(cfg.fields)} fields, {len(cfg.sources)} endpoints, "
+           f"inputs: {', '.join(cfg.input_names())})")
+        _p(f"  upstream URL ........ " + (mask_url(e.base_url) if e.base_url else f"NOT set  -> set UPSTREAM_{env_key(name)}_BASE_URL"))
+        extra = {
+            "basic": f"   username {yes(e.username)}, password {yes(e.password)}",
+            "bearer": f"   token {yes(e.token)}",
+            "header": f"   header '{e.auth_header_name}' value {yes(e.auth_header_value)}",
+            "query": f"   param '{e.auth_query_name}' value {yes(e.auth_query_value)}",
+        }.get(e.auth, "")
+        _p(f"  upstream auth ....... {e.auth}{extra}")
+        _p(f"  extra headers ....... {', '.join(sorted(e.extra_headers)) or 'none'}")
+        _p(f"  TLS verification .... {'custom CA bundle' if isinstance(e.verify, str) else ('on' if e.verify else 'OFF (lab use only)')}")
+        _p(f"  timeout / retries ... {e.timeout_s:g}s / {e.retries}    max parallel calls {e.max_concurrency}")
+        _p(f"  wrapper's own key ... {'required from callers (X-API-Key)' if e.api_key else 'none -> the wrapper API is OPEN'}")
+        _p("  STATUS .............. " + ("READY" if not probs else "NOT READY"))
+        for p in probs:
+            _p(f"      - {p}")
+    _p("\nThis checked configuration only. To test the real connection and credentials run:\n"
+       "  api-wrapper probe --project <name> --path <an endpoint path>")
+    return 1 if bad else 0
 
 
 def cmd_mock(a) -> int:
@@ -274,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("serve", help="run the wrapper API")
     s.add_argument("--config-dir", help="default: $WRAPPER_CONFIG_DIR or ./configs")
+    s.add_argument("--env-file", help="default: ./.env if present")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8000)
     s.set_defaults(fn=cmd_serve)
@@ -285,9 +347,15 @@ def main(argv: list[str] | None = None) -> int:
     ct.add_argument("--plugins")
     ct.set_defaults(fn=cmd_contract)
 
+    ck = sub.add_parser("check", help="show what is configured / missing per project (no network calls, no secrets shown)")
+    ck.add_argument("--config-dir", help="default: $WRAPPER_CONFIG_DIR or ./configs")
+    ck.add_argument("--env-file", help="default: ./.env if present")
+    ck.set_defaults(fn=cmd_check)
+
     pr = sub.add_parser("probe", help="ONE real call to the upstream: tests credentials, shows JSON structure (no values)")
     pr.add_argument("--project", required=True, help="project name (selects the UPSTREAM_<PROJECT>_* env vars)")
     pr.add_argument("--path", required=True, help="e.g. /RestServices/core/api/v1/Claims/<ID>/Inquiry/Summary")
+    pr.add_argument("--env-file", help="default: ./.env if present")
     pr.add_argument("--save", help="also save the RAW response here (real data!) for validate --samples / contract-test")
     pr.set_defaults(fn=cmd_probe)
 

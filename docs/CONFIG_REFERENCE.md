@@ -89,6 +89,8 @@ Custom: `@register_transform("name", multi=False|True)` in a module listed in `W
 ## Environment variables
 
 Secrets and environment-specific values live **only** here (never in `mapping.yml`, which is committed).
+Put them in a **`.env` file** next to where you run `api-wrapper` (template: `.env.example`; or `--env-file path`) or set them as real
+environment variables — real variables win over the file. `api-wrapper check` shows what is set and what is missing. When to set what: [SETUP.md](SETUP.md).
 `<P>` = project name upper-cased, non-alphanumerics → `_` (`myproject-uat` → `MYPROJECT_UAT`).
 
 ### Authenticating TO the upstream (outbound)

@@ -123,7 +123,7 @@ Error codes: `http_NNN`, `timeout`, `connect_error:<Type>`, `invalid_json`, `res
 ## 6. Multi-project
 
 `configs/<project>/mapping.yml` — every directory is loaded at startup. Environment-specific
-values (base URL, credentials, TLS, timeouts, API key) come from env vars per project
+values (base URL, credentials, TLS, timeouts, API key) come from env vars per project (or a git-ignored `.env` file; see [SETUP.md](SETUP.md))
 (`UPSTREAM_<PROJECT>_BASE_URL`, … see `settings.py`), **never** from the YAML, so one config can run
 in dev/UAT/prod. Hosts, ports and literal claim IDs found in the sheet are deliberately discarded
 by the converter.

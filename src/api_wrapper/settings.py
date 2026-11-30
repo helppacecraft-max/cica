@@ -50,6 +50,11 @@ def bad_header(name: str, value: str) -> str | None:
     return None
 
 
+def mask_url(url: str) -> str:
+    """Hide credentials embedded in a URL (https://user:pass@host -> https://***@host)."""
+    return re.sub(r"(://)[^/@\s]*@", r"\1***@", url)
+
+
 def env_key(project: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "_", project).upper()
 

@@ -26,7 +26,7 @@ python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\
 pip install -e ".[dev]"
 
 api-wrapper selftest            # sample sheet -> YAML -> wrapper -> fake upstream, with assertions
-pytest                             # full automated suite (192 tests)
+pytest                             # full automated suite (208 tests)
 ```
 
 Try the real workflow on the built-in sample sheet:
@@ -56,13 +56,38 @@ rule). Four **controls** are fixed:
 ```
 `GET /v1/catalog` tells a client exactly what a project accepts. Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) §3, [docs/CONFIG_REFERENCE.md](docs/CONFIG_REFERENCE.md).
 
+## Configuration at a glance — what, where, when
+
+Three kinds of settings, in three places ([full guide: docs/SETUP.md](docs/SETUP.md)):
+
+| | Decides | Lives in | Set when | In git? |
+|---|---|---|---|---|
+| **A. Mapping** | *what* to fetch: endpoint **paths**, fields, types | `configs/<project>/mapping.yml` — **generated** from your Excel sheet (+ `overrides.yml`) | once per project; again when the sheet changes | yes |
+| **B. Connection** | *where* the upstream is (**host + port**) and *how* to log in | **`.env`** file (or real environment variables) | before the first real call; once per environment | **never** |
+| **C. Request** | which claim / which fields, this one call | JSON body | every call | — |
+
+**You do not need the URL or credentials to convert the Excel sheet** — the converter deliberately discards hosts and ports,
+so one mapping works in every environment. The URL is only needed from the first real call on:
+
 ## With your real sheet
 
 ```bash
+# 1. Convert -- no URL or credentials needed
 api-wrapper convert --excel MappingSheet.xlsx --project myproject --out configs
 #   -> configs/myproject/mapping.yml   (what the service loads)
 #   -> configs/myproject/report.md      (what it could NOT map, and what you must decide)
+
+# 2. Configure the connection -- copy the template, fill in URL + login (use the style that works in Postman)
+cp .env.example .env            # Windows: copy .env.example .env
+api-wrapper check               # shows what is set / missing -- no network call, secrets never printed
+
+# 3. Prove it works: ONE real call; prints status + JSON structure (names/types only, no values)
+api-wrapper probe --project myproject --path /RestServices/core/api/v1/Claims/<REAL-ID>/Inquiry/Summary
+
+# 4. Run
+api-wrapper serve --port 8000
 ```
+`check` says whether settings **exist**; `probe` says whether they **work**.
 Then follow [docs/EXCEL_TO_CONFIG.md](docs/EXCEL_TO_CONFIG.md) → [docs/TESTING.md](docs/TESTING.md).
 
 ## Commands
@@ -73,6 +98,7 @@ Then follow [docs/EXCEL_TO_CONFIG.md](docs/EXCEL_TO_CONFIG.md) → [docs/TESTING
 | `validate` | Check a config; with `--samples` check every field path against real responses |
 | `contract-test` | Replay recorded real responses, compare with human-verified `expected.json` |
 | `serve` | Run the wrapper API (refuses to start on an invalid config) |
+| `check` | Show what is configured / missing per project (no network, secrets never shown) |
 | `probe` | ONE real call to the upstream with your configured credentials: tests auth, shows the JSON structure (names/types only) |
 | `mock-upstream` | Fake upstream generated from a config, for local end-to-end runs (can demand credentials to rehearse auth) |
 | `sample` / `selftest` | Sample inputs / one-command end-to-end check |
@@ -81,6 +107,7 @@ Then follow [docs/EXCEL_TO_CONFIG.md](docs/EXCEL_TO_CONFIG.md) → [docs/TESTING
 
 | Doc | Read it to… |
 |---|---|
+| [docs/SETUP.md](docs/SETUP.md) | know **what to configure, where and when** (mapping vs `.env` vs request), step by step, plus "I changed X — what do I touch?" |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | understand the structure, request lifecycle, response contract, design decisions and **known limits** |
 | [docs/EXCEL_TO_CONFIG.md](docs/EXCEL_TO_CONFIG.md) | know the sheet layout expected, how rows become config, the overrides file, every warning code |
 | [docs/CONFIG_REFERENCE.md](docs/CONFIG_REFERENCE.md) | hand-write or review a `mapping.yml` |
@@ -96,5 +123,6 @@ src/api_wrapper/
   api/         app.py  schemas.py                                       FastAPI app
   contract.py  mock_upstream.py  sample/  cli.py  settings.py
 configs/<project>/mapping.yml                                          one directory per project
-tests/                                                                   192 tests
+tests/                                                                   208 tests
+.env.example                                                             template for the connection settings (copy to .env)
 ```

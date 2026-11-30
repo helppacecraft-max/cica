@@ -5,7 +5,7 @@ Four levels, cheapest first. **Levels 1–3 prove the software works. Only level
 
 | Level | Needs the upstream? | Proves | Time |
 |---|---|---|---|
-| 1. Automated suite | no | engine, converter, API behave as designed (192 tests) | 10 s |
+| 1. Automated suite | no | engine, converter, API behave as designed (208 tests) | 10 s |
 | 2. `selftest` | no | whole pipeline works on sample data | 5 s |
 | 3. Manual run vs mock upstream | no | you can operate it; failure behaviour visible | 15 min |
 | 4. Verify against the real upstream | **yes** | **field paths and values are correct** | your sign-off |
@@ -42,7 +42,7 @@ planner (minimum calls, ordering); executor (retries, 404 vs 5xx, partial line f
 path-injection attempts, response_root, discovery modes); API (strict mode, auth, multi-project,
 readiness, reload keeps old config on bad new one); contract-test and `validate --samples`.
 
-All green ⇒ exit code 0 and `192 passed` (the number grows as tests are added).
+All green ⇒ exit code 0 and `208 passed` (the number grows as tests are added).
 
 ## 2. `selftest`
 
@@ -117,7 +117,7 @@ Do this per project, with a person who knows the claim data. Use **non-productio
 
 ### 4.0 Find out how the upstream wants you to authenticate (do this first)
 
-You don't need to know in advance. Set the base URL, make **one** call with `probe`, read what the server says, adjust, repeat.
+You don't need to know in advance. Put the base URL in `.env` (see [SETUP.md](SETUP.md)), run `api-wrapper check` to confirm it is read, make **one** call with `probe`, read what the server says, adjust, repeat.
 `probe` prints status, the server's `WWW-Authenticate` hint, and the JSON **structure (key names and types — never values)**.
 
 bash:
