@@ -41,6 +41,7 @@ class ProjectRuntime:
                 verify=env.verify,
                 max_concurrency=env.max_concurrency,
                 transport=transport,
+                token_env=env if env.auth == "token" else None,
             )
 
     @property

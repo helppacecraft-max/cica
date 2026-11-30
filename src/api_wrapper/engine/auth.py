@@ -20,5 +20,6 @@ def build_auth(env: ProjectEnv) -> tuple[httpx.Auth | None, dict[str, str], dict
         headers[env.auth_header_name] = f"{env.auth_header_prefix}{env.auth_header_value}"
     elif env.auth == "query":
         params[env.auth_query_name or ""] = env.auth_query_value or ""
+    # env.auth == "token": the token is obtained at call time by engine/token.py (see UpstreamClient)
     headers.update(env.extra_headers)  # conflicts with the auth header were rejected by ProjectEnv.problems()
     return auth, headers, params

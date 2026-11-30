@@ -16,9 +16,12 @@ from __future__ import annotations
 import base64
 import hmac
 import re
+import secrets
+import time
 from typing import Any
 
 from fastapi import FastAPI, Request, Response
+from starlette.routing import Match
 from fastapi.responses import JSONResponse
 
 from .config.models import ProjectConfig, SourceConfig
@@ -101,12 +104,59 @@ def create_mock_app(
     lines: int = 3,
     require_headers: dict[str, str] | None = None,
     require_query: dict[str, str] | None = None,
+    token: dict | None = None,
 ) -> FastAPI:
     """``require_headers`` / ``require_query``: the mock answers 401 unless ALL are present and exact --
     lets you test your auth configuration (basic = Authorization header with the encoded value)."""
     app = FastAPI(title=f"Mock upstream for {cfg.project}")
     app.state.unmockable = {}
     required_h = {k.lower(): v for k, v in (require_headers or {}).items()}
+    app.state.tokens = {}          # issued token -> monotonic expiry (None = never)
+    app.state.token_logins = 0     # how many logins were served (lets tests prove "one login, reused")
+    app.state.revoke_all_tokens = app.state.tokens.clear
+
+    if token:
+        # ``token`` = {path, basic?: "user:pass", body_require?: {key: value}, expires_in?: seconds}
+        t_basic = token.get("basic")
+        t_body = token.get("body_require") or {}
+        t_ttl = token.get("expires_in")
+
+        @app.post(token["path"], name="issue_token")
+        async def issue_token(request: Request):
+            if t_basic:
+                want = "Basic " + base64.b64encode(t_basic.encode()).decode()
+                if not hmac.compare_digest(request.headers.get("authorization", ""), want):
+                    return JSONResponse({"error": "bad credentials"}, status_code=401, headers={"WWW-Authenticate": 'Basic realm="mock"'})
+            try:
+                body = await request.json()
+            except ValueError:
+                body = None
+            if t_body and not (isinstance(body, dict) and all(str(body.get(k)) == v for k, v in t_body.items())):
+                return JSONResponse({"error": "bad login body"}, status_code=400)
+            app.state.token_logins += 1
+            tok = f"tok-{app.state.token_logins}-{secrets.token_hex(4)}"
+            app.state.tokens[tok] = (time.monotonic() + t_ttl) if t_ttl else None
+            out = {"token": tok}
+            if t_ttl:
+                out["expires_in"] = t_ttl
+            return JSONResponse(out)
+
+        @app.get("/__mock/stats", name="mock_stats", include_in_schema=False)
+        async def mock_stats():  # lets you see from outside how many logins the wrapper made
+            return {"logins": app.state.token_logins, "live_tokens": len(app.state.tokens)}
+
+        @app.middleware("http")
+        async def _token_auth(request: Request, call_next):
+            if request.url.path in (token["path"], "/__mock/stats"):
+                return await call_next(request)
+            if not any(r.matches(request.scope)[0] == Match.FULL for r in app.router.routes):
+                return await call_next(request)  # unknown path: answer 404 like a real server, not 401
+            auth = request.headers.get("authorization", "")
+            tok = auth[7:] if auth.startswith("Bearer ") else None
+            valid = tok in app.state.tokens and (app.state.tokens[tok] is None or time.monotonic() < app.state.tokens[tok])
+            if not valid:
+                return JSONResponse({"error": "invalid or expired token"}, status_code=401, headers={"WWW-Authenticate": 'Bearer realm="mock"'})
+            return await call_next(request)
 
     if required_h or require_query:
         @app.middleware("http")

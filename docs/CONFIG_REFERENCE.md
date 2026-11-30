@@ -104,6 +104,7 @@ Pick **one mode** with `UPSTREAM_<P>_AUTH`. Any mode can also add extra headers.
 | `bearer` | `_TOKEN` | `Authorization: Bearer <token>` |
 | `header` *(API key)* | `_AUTH_HEADER_VALUE` (secret), `_AUTH_HEADER_NAME` (default `X-API-Key`), `_AUTH_HEADER_PREFIX` (optional) | `<NAME>: <PREFIX><VALUE>` — e.g. `X-Upstream-Key: abc`, or `Authorization: ApiKey abc` |
 | `query` | `_AUTH_QUERY_NAME`, `_AUTH_QUERY_VALUE` | `?<name>=<value>` added to every call (API keys in URLs can end up in upstream/proxy logs — prefer a header) |
+| **`token`** *(log in first)* | `_AUTH_TOKEN_URL` + credentials/body, see below | the wrapper **calls a login endpoint**, keeps the token it returns, sends it on every API call, and logs in again when it expires or is rejected |
 | *(any mode)* | `_HEADERS` = JSON object | extra fixed headers, e.g. `{"X-Tenant":"acme","X-Client-Id":"wrapper"}` |
 
 ```bash
@@ -120,10 +121,44 @@ $env:UPSTREAM_MYPROJECT_HEADERS = '{"X-Tenant":"acme"}'        # single quotes k
 ```
 Checked before any call (a problem makes the project *not ready*, 503, with the reason shown but never the secret): unknown mode,
 missing values, header names with spaces, `Host`/`Content-Length`-style forbidden headers, CR/LF in values (header injection),
-and an extra header that would collide with the auth header.
+an extra header that would collide with the auth header and, for `token`: missing/invalid login URL, bad method, bad credentials mode,
+bad JSON body or JSONPath, bad lifetime.
 
-**Not supported (yet):** OAuth flows that first *fetch* a token (client-credentials / login → token → refresh), client-certificate mTLS.
-If the upstream needs a token from a login call, tell me the exact call and I'll add a mode.
+#### `AUTH=token` — log in first, then use the token it returns
+
+For services where one call (usually a `POST`) returns a token and every other call must carry it.
+You describe the login call and where the token goes; the wrapper does the rest:
+
+| Variable (`UPSTREAM_<P>_…`) | Default | Meaning |
+|---|---|---|
+| `AUTH=token` | | switches this mode on |
+| `AUTH_TOKEN_URL` | — **required** | login endpoint: a path starting with `/` (relative to `BASE_URL`) or a full `https://…` URL |
+| `AUTH_TOKEN_METHOD` | `POST` | `POST` or `GET` |
+| `AUTH_TOKEN_BODY` | none | JSON **object** sent as the login body, e.g. `{"Region":"EU","SignonMethod":"ldap"}`. Treated as secret (values never printed) |
+| `USERNAME`, `PASSWORD` | — | the login credentials |
+| `AUTH_TOKEN_CREDENTIALS` | `basic` | how they are sent: `basic` = HTTP Basic header · `body` = added to the JSON body (as `AUTH_TOKEN_USER_FIELD` / `AUTH_TOKEN_PASS_FIELD`, default `username` / `password`) · `none` = not sent |
+| `AUTH_TOKEN_PATH` | auto-detect | JSONPath of the token in the answer, e.g. `$.data.accessToken`. Auto-detect looks for a top-level `token`, `access_token`, `accessToken`, `id_token`, `jwt` …; a plain-text answer that looks like a token also works. If none or several match, `probe` tells you to set this |
+| `AUTH_TOKEN_EXPIRES_PATH` / `AUTH_TOKEN_TTL_S` | `expires_in` if present | token lifetime: JSONPath of a seconds value, or a fixed number of seconds. Unknown lifetime ⇒ the token is reused until the API rejects it |
+| `AUTH_TOKEN_APPLY_HEADER` | `Authorization` | header that carries the token on API calls |
+| `AUTH_TOKEN_APPLY_PREFIX` | `Bearer ` | text before the token (set it empty for none) |
+| `AUTH_TOKEN_APPLY_QUERY` | — | send the token as this **query parameter** instead of a header |
+
+```ini
+# .env — login with HTTP Basic + a JSON body, token sent as "Authorization: Bearer <token>"
+UPSTREAM_MYPROJECT_AUTH=token
+UPSTREAM_MYPROJECT_AUTH_TOKEN_URL=/RestServices/core/api/v1/security/tokens
+UPSTREAM_MYPROJECT_AUTH_TOKEN_BODY={"Region":"EU","SignonMethod":"ldap"}
+UPSTREAM_MYPROJECT_USERNAME=…
+UPSTREAM_MYPROJECT_PASSWORD=…
+```
+Behaviour you can rely on: **one login is shared** by all parallel calls and requests (no login stampede); the token is refreshed
+a little *before* a known expiry; if an API call is still answered `401`, the wrapper **logs in again once and retries that
+call** (never in a loop); a failed login is reported as `auth_token_http_401` / `auth_token_timeout` / … and no API calls are
+made without a token; the token, password and body values are never logged, returned or printed.
+If you are unsure how the credentials or the token must be sent, run `api-wrapper probe` — it does the login step by step and
+says which setting to change (see [TESTING.md](TESTING.md) §4.0).
+
+**Not supported (yet):** `refresh_token` / OAuth grant flows, client-certificate mTLS.
 
 **Don't know which style the upstream uses?** Run `api-wrapper probe` — see [TESTING.md](TESTING.md) §4.0.
 

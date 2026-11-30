@@ -5,7 +5,7 @@ Four levels, cheapest first. **Levels 1–3 prove the software works. Only level
 
 | Level | Needs the upstream? | Proves | Time |
 |---|---|---|---|
-| 1. Automated suite | no | engine, converter, API behave as designed (211 tests) | 10 s |
+| 1. Automated suite | no | engine, converter, API behave as designed (273 tests) | 10 s |
 | 2. `selftest` | no | whole pipeline works on sample data | 5 s |
 | 3. Manual run vs mock upstream | no | you can operate it; failure behaviour visible | 15 min |
 | 4. Verify against the real upstream | **yes** | **field paths and values are correct** | your sign-off |
@@ -42,7 +42,7 @@ planner (minimum calls, ordering); executor (retries, 404 vs 5xx, partial line f
 path-injection attempts, response_root, discovery modes); API (strict mode, auth, multi-project,
 readiness, reload keeps old config on bad new one); contract-test and `validate --samples`.
 
-All green ⇒ exit code 0 and `211 passed` (the number grows as tests are added).
+All green ⇒ exit code 0 and `273 passed` (the number grows as tests are added).
 
 ## 2. `selftest`
 
@@ -141,6 +141,31 @@ api-wrapper probe --project myproject --path /RestServices/core/api/v1/Claims/<A
 | `body is not JSON` | wrong URL or an HTML login page |
 | `connection error` / `timeout` | host/port, VPN/firewall, or TLS (`_CA_BUNDLE`) |
 
+**Services that make you log in first** (`AUTH=token`): `probe` runs two steps and reports each one —
+```
+Step 1/2 - login: POST /RestServices/core/api/v1/security/tokens  credentials=basic  body fields=['Region', 'SignonMethod'] (values hidden)
+        login answered HTTP 200
+        token received, valid for about 600 s. It is NOT printed.
+Step 2/2 - API call, token sent as header 'Authorization' (prefix 'Bearer ')
+HTTP 200 …
+```
+| Login step says | Do |
+|---|---|
+| `HTTP 401` | wrong `USERNAME`/`PASSWORD`, **or** they belong elsewhere: try `AUTH_TOKEN_CREDENTIALS=body` (fields via `AUTH_TOKEN_USER_FIELD`/`_PASS_FIELD`) instead of `basic`, or the reverse |
+| `HTTP 400 / 415 / 422` | the login body is wrong: check `AUTH_TOKEN_BODY` (field **names and values**, exactly as in Postman's Body tab) |
+| `HTTP 403` | accepted but not allowed, or a required field/header is missing or wrong (`AUTH_TOKEN_BODY`, `HEADERS`) |
+| `HTTP 404` / `405` | `AUTH_TOKEN_URL` wrong / `AUTH_TOKEN_METHOD` wrong |
+| *login worked, "could not find the token field"* | `probe` prints the answer's **structure** (names/types only): set `AUTH_TOKEN_PATH` to the JSONPath of the token |
+| login fine, **step 2 is 401/403** | the token is sent the wrong way: change `AUTH_TOKEN_APPLY_HEADER` / `AUTH_TOKEN_APPLY_PREFIX` (e.g. `X-Auth-Token` with an empty prefix) or use `AUTH_TOKEN_APPLY_QUERY` — copy what the working Postman call sends |
+
+Rehearse it locally first — the mock can play the login service, including tokens that expire:
+```bash
+api-wrapper mock-upstream --config work/configs/demo/mapping.yml --port 9000 \
+    --token-path /RestServices/core/api/v1/security/tokens --token-basic user1:Pa55word \
+    --token-body-require Region=EU --token-expires-in 30
+#   then: curl localhost:9000/__mock/stats   -> how many logins the wrapper made (should stay at 1 while the token is valid)
+```
+
 Add `--save samples/myproject/claims_inquiry_summary.json` to keep the raw response as a sample (**real data on disk — sanitise PHI first**; this replaces hand-saving in 4.2).
 
 **Rehearse locally first** — the mock can demand credentials, so you can watch a 401, fix your variables, and see it go green without touching the real upstream:
@@ -234,6 +259,7 @@ The service itself helps: `missing_in_source` / `coercion_error` statuses in pro
 | `serve`: *Refusing to start* | config invalid — the message lists every problem |
 | `503 project_not_ready` | `UPSTREAM_<PROJECT>_BASE_URL` (or auth vars) missing; see `/readyz`. The name is the project **upper-cased** |
 | `401 invalid_api_key` | the *wrapper's own* key (`WRAPPER_API_KEY_<P>`) is set; send `X-API-Key` to the wrapper |
+| `errors[]` shows `auth_token_http_401`, `auth_token_timeout`, … | the **login** failed (not the API call) — run `probe`, see §4.0; no API calls are made without a token |
 | `errors[]` shows `http_401` / `http_403` from a source | the upstream rejected the wrapper's credentials — run `probe`, see §4.0 |
 | `503 project_not_ready` mentioning auth / header | a credential variable is missing or malformed; `/readyz` lists the problem (never the secret) |
 | `400 project_required` | several projects loaded: send `X-Project` |

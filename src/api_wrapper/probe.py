@@ -16,7 +16,8 @@ from typing import Any, Callable
 import httpx
 
 from .engine.auth import build_auth
-from .settings import ProjectEnv, load_project_env
+from .engine.token import TokenError, apply_token, build_token_request, parse_token_response
+from .settings import ProjectEnv, load_project_env, mask_url
 
 
 def outline(v: Any, depth: int = 0, max_depth: int = 4, max_keys: int = 60, indent: str = "") -> list[str]:
@@ -36,6 +37,56 @@ def outline(v: Any, depth: int = 0, max_depth: int = 4, max_keys: int = 60, inde
     elif isinstance(v, list) and v:
         lines += outline(v[0], depth + 1, max_depth, max_keys, indent)
     return lines
+
+
+def _login(c: httpx.Client, env: ProjectEnv, out: Callable[[str], None]):
+    """Step 1 of token auth: call the login endpoint. Returns (headers, params) that carry the token, or None."""
+    req = build_token_request(env)
+    out(f"Step 1/2 - login: {req.method} {mask_url(req.url)}  credentials={env.token_credentials}"
+        f"  body fields={sorted(req.json_body) if req.json_body else 'none'} (values hidden)")
+    try:
+        resp = c.request(req.method, req.url, json=req.json_body, headers=req.headers,
+                         auth=httpx.BasicAuth(*req.basic) if req.basic else None)
+    except httpx.TimeoutException:
+        out("RESULT: the login call timed out -- host reachable? wrong AUTH_TOKEN_URL host/port?")
+        return None
+    except httpx.TransportError as e:
+        out(f"RESULT: the login call could not connect ({type(e).__name__}) -- check BASE_URL / AUTH_TOKEN_URL, VPN, TLS (CA_BUNDLE)")
+        return None
+    out(f"        login answered HTTP {resp.status_code}")
+    try:
+        result = parse_token_response(env, resp.status_code, resp.text)
+    except TokenError as e:
+        out(f"RESULT: login failed ({e.code}).")
+        hints = {
+            "token_http_401": "Credentials rejected. Check USERNAME / PASSWORD, and whether they belong in an HTTP Basic header "
+                              "(AUTH_TOKEN_CREDENTIALS=basic) or in the JSON body (=body, with AUTH_TOKEN_USER_FIELD / _PASS_FIELD).",
+            "token_http_403": "Credentials accepted but not allowed, or a required body field/header is missing or wrong (AUTH_TOKEN_BODY, HEADERS).",
+            "token_http_400": "The server rejected the login request body. Check AUTH_TOKEN_BODY (field names and values).",
+            "token_http_415": "The server did not like the body format. Check AUTH_TOKEN_BODY and AUTH_TOKEN_METHOD.",
+            "token_http_422": "The server rejected the login request body. Check AUTH_TOKEN_BODY (field names and values).",
+            "token_http_404": "Login URL not found. Check AUTH_TOKEN_URL (a path starting with '/', relative to BASE_URL).",
+            "token_http_405": "Wrong method for the login URL. Check AUTH_TOKEN_METHOD.",
+            "token_invalid_response": "The login answered, but not with something usable as a token (not JSON, or an HTML page?).",
+        }
+        if e.code == "token_not_found_in_response":
+            try:
+                keys = outline(json.loads(resp.text))
+            except ValueError:
+                keys = []
+            out("  The login worked but I could not find the token field. Set AUTH_TOKEN_PATH to the JSONPath of the token.")
+            out("  Response structure (names and types only):")
+            for line in keys or ["(not JSON)"]:
+                out("    " + line)
+        else:
+            out("  " + hints.get(e.code, "Unexpected answer from the login endpoint."))
+        return None
+    life = f"valid for about {int(result.ttl_s)} s" if result.ttl_s else "lifetime unknown (the wrapper logs in again whenever the API rejects it)"
+    out(f"        token received, {life}. It is NOT printed.")
+    h, q = apply_token(env, result.token)
+    where = f"query parameter '{env.token_apply_query}'" if env.token_apply_query else f"header '{env.token_apply_header}' (prefix {env.token_apply_prefix!r})"
+    out(f"Step 2/2 - API call, token sent as {where}")
+    return h, q
 
 
 def run_probe(
@@ -65,7 +116,16 @@ def run_probe(
             base_url=env.base_url or "http://upstream.invalid", auth=auth, headers={"Accept": "application/json", **headers},
             params=params or None, timeout=env.timeout_s, verify=env.verify, transport=transport,
         ) as c:
-            r = c.get(path)
+            call_headers: dict[str, str] = {}
+            if env.auth == "token":
+                step = _login(c, env, out)
+                if step is None:
+                    return 1
+                call_headers, call_params = step
+                t0 = time.perf_counter()
+                r = c.get(path, headers=call_headers, params=call_params or None)
+            else:
+                r = c.get(path)
     except httpx.TimeoutException:
         out("RESULT: timeout -- host reachable? firewall / VPN / wrong port?")
         return 1

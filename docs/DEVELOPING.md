@@ -37,6 +37,7 @@
 | **Request inputs** (`claim_id`, `associate_id`, validation, which fields are dropped) | `engine/runtime.py` (`check_inputs`), `engine/planner.py`, `config/models.py` (`RequestConfig`) | `test_inputs.py` |
 | **HTTP routes, status codes, `X-Project`, API key, reload, readiness** | `api/app.py` | `test_api.py` |
 | **How the wrapper logs in to the upstream** (new auth style) | `settings.py` + `engine/auth.py` (+ `cli.py` `cmd_check` display) | `test_auth.py` |
+| **Login-then-token specifics**: building the login request, reading the token / lifetime from the answer, caching, one shared login, re-login on 401 | `engine/token.py` (+ the 401 handling in `engine/client.py` `get_json`; `probe.py` `_login` for diagnostics) | `test_token_auth.py` |
 | **`.env` file parsing** | `envfile.py` | `test_envfile_check.py` |
 | **Excel is read wrongly** (header not found, wrong columns, sections merged) | `converter/excel_reader.py` | `test_converter_layouts.py` |
 | **A sheet URL is turned into the wrong endpoint / ID not replaced** | `converter/normalize.py` (`parse_url`) and `converter/defaults.py` (`path_param_rules`); usually just an `overrides.yml` setting | `test_converter.py` |

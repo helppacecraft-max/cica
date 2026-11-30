@@ -211,8 +211,23 @@ def cmd_check(a) -> int:
             "bearer": f"   token {yes(e.token)}",
             "header": f"   header '{e.auth_header_name}' value {yes(e.auth_header_value)}",
             "query": f"   param '{e.auth_query_name}' value {yes(e.auth_query_value)}",
+            "token": "   (log in first, then send the returned token)",
         }.get(e.auth, "")
         _p(f"  upstream auth ....... {e.auth}{extra}")
+        if e.auth == "token":
+            different = e.token_url and e.token_url.startswith("http") and e.base_url and not e.token_url.startswith(e.base_url)
+            _p(f"    login call ........ {e.token_method} " + (mask_url(e.token_url) if e.token_url else "NOT set -> set UPSTREAM_" + env_key(name) + "_AUTH_TOKEN_URL")
+               + ("   (NOTE: different host than the base URL)" if different else ""))
+            creds = {"basic": f"username {yes(e.username)}, password {yes(e.password)} -> sent as HTTP Basic",
+                     "body": f"username {yes(e.username)}, password {yes(e.password)} -> sent in the body as '{e.token_user_field}' / '{e.token_pass_field}'",
+                     "none": "none sent"}.get(e.token_credentials, e.token_credentials)
+            _p(f"    login credentials . {creds}")
+            _p(f"    login body fields . {', '.join(sorted(e.token_body)) or 'none'}   (values hidden)")
+            life = (f"fixed {e.token_ttl_s:g}s" if e.token_ttl_s else (f"from {e.token_expires_path}" if e.token_expires_path
+                    else "expires_in if the response has it, else until the API rejects the token"))
+            _p(f"    token located at .. {e.token_path or 'auto-detect (token / access_token / ...)'}   lifetime: {life}")
+            _p("    token sent as ..... " + (f"query parameter '{e.token_apply_query}'" if e.token_apply_query
+                                             else f"header '{e.token_apply_header}', prefix {e.token_apply_prefix!r}"))
         _p(f"  extra headers ....... {', '.join(sorted(e.extra_headers)) or 'none'}")
         _p(f"  TLS verification .... {'custom CA bundle' if isinstance(e.verify, str) else ('on' if e.verify else 'OFF (lab use only)')}")
         _p(f"  timeout / retries ... {e.timeout_s:g}s / {e.retries}    max parallel calls {e.max_concurrency}")
@@ -238,7 +253,20 @@ def cmd_mock(a) -> int:
     except ValueError as e:
         _p(f"ERROR: {e}")
         return 1
-    app = create_mock_app(cfg, a.lines, req_h, req_q)
+    token = None
+    if a.token_path:
+        body_req = {}
+        for item in a.token_body_require:
+            k, sep, v = item.partition("=")
+            if not sep or not k:
+                _p(f"ERROR: --token-body-require expects KEY=VALUE, got {item!r}")
+                return 1
+            body_req[k] = v
+        token = {"path": a.token_path, "basic": a.token_basic, "body_require": body_req, "expires_in": a.token_expires_in}
+    app = create_mock_app(cfg, a.lines, req_h, req_q, token)
+    if token:
+        _p(f"Login endpoint POST {a.token_path} (returns {{\"token\": ...}}); every other endpoint then needs 'Authorization: Bearer <token>'"
+           + (f"; tokens expire after {a.token_expires_in}s" if a.token_expires_in else ""))
     _p(f"Mock upstream for '{cfg.project}' on http://{a.host}:{a.port}  (lines per claim: {a.lines})")
     if req_h or req_q:
         _p(f"Requires credentials: headers {sorted(req_h)} query {sorted(req_q)} (values not shown) -> otherwise 401")
@@ -367,6 +395,10 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--require-header", action="append", default=[], metavar="NAME=VALUE", help="answer 401 unless this header is sent (repeatable)")
     m.add_argument("--require-query", action="append", default=[], metavar="NAME=VALUE", help="answer 401 unless this query param is sent (repeatable)")
     m.add_argument("--require-basic", metavar="USER:PASS", help="require HTTP Basic auth")
+    m.add_argument("--token-path", metavar="PATH", help="simulate a login endpoint at this path (POST); all other endpoints then require its Bearer token")
+    m.add_argument("--token-basic", metavar="USER:PASS", help="the login endpoint requires HTTP Basic with these credentials")
+    m.add_argument("--token-body-require", action="append", default=[], metavar="KEY=VALUE", help="the login JSON body must contain this field (repeatable)")
+    m.add_argument("--token-expires-in", type=int, metavar="SECONDS", help="issued tokens expire after this many seconds (tests refresh)")
     m.add_argument("--require-bearer", metavar="TOKEN", help="require 'Authorization: Bearer TOKEN'")
     m.set_defaults(fn=cmd_mock)
 

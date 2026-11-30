@@ -53,6 +53,19 @@ UPSTREAM_MYPROJECT_AUTH=header
 UPSTREAM_MYPROJECT_AUTH_HEADER_NAME=X-API-Key
 UPSTREAM_MYPROJECT_AUTH_HEADER_VALUE=paste-the-key-here
 ```
+**If the service makes you log in first** (a `POST` to a token URL returns a token that every other call must carry — typical when
+Postman shows a "get token" request, or a collection that stores `{{token}}`), use token mode instead:
+```ini
+UPSTREAM_MYPROJECT_AUTH=token
+UPSTREAM_MYPROJECT_AUTH_TOKEN_URL=/RestServices/core/api/v1/security/tokens   # path of the login call (host comes from BASE_URL)
+UPSTREAM_MYPROJECT_AUTH_TOKEN_BODY={"Region":"…","SignonMethod":"…"}          # the JSON body of the login call
+UPSTREAM_MYPROJECT_USERNAME=…
+UPSTREAM_MYPROJECT_PASSWORD=…
+```
+The wrapper logs in, keeps the token, re-uses it, and logs in again when it expires. If the login credentials go in the JSON body
+instead of an HTTP Basic header, add `UPSTREAM_MYPROJECT_AUTH_TOKEN_CREDENTIALS=body`. Not sure about a detail? `api-wrapper probe`
+walks through the login and tells you what to change. The login URL, body and credentials are **connection settings (kind B)** — they
+never go in the Excel sheet or `mapping.yml`.
 - `MYPROJECT` is your project name upper-cased, other characters → `_` (`acme-uat` → `ACME_UAT`). It must match `--project`.
 - **Real environment variables beat `.env`**, so a server or pipeline can override a value without editing the file.
 - Format: `KEY=VALUE`, one per line, `#` for full-line comments, optional quotes. No inline comments (a `#` inside a value is kept).

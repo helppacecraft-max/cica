@@ -26,7 +26,7 @@ python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\
 pip install -e ".[dev]"
 
 api-wrapper selftest            # sample sheet -> YAML -> wrapper -> fake upstream, with assertions
-pytest                             # full automated suite (211 tests)
+pytest                             # full automated suite (273 tests)
 ```
 
 Try the real workflow on the built-in sample sheet:
@@ -100,7 +100,7 @@ Then follow [docs/EXCEL_TO_CONFIG.md](docs/EXCEL_TO_CONFIG.md) → [docs/TESTING
 | `serve` | Run the wrapper API (refuses to start on an invalid config) |
 | `check` | Show what is configured / missing per project (no network, secrets never shown) |
 | `probe` | ONE real call to the upstream with your configured credentials: tests auth, shows the JSON structure (names/types only) |
-| `mock-upstream` | Fake upstream generated from a config, for local end-to-end runs (can demand credentials to rehearse auth) |
+| `mock-upstream` | Fake upstream generated from a config, for local end-to-end runs (can demand credentials, or play a login service with expiring tokens, to rehearse auth) |
 | `sample` / `selftest` | Sample inputs / one-command end-to-end check |
 
 ## Documentation
@@ -124,6 +124,6 @@ src/api_wrapper/
   api/         app.py  schemas.py                                       FastAPI app
   contract.py  mock_upstream.py  sample/  cli.py  settings.py
 configs/<project>/mapping.yml                                          one directory per project
-tests/                                                                   211 tests
+tests/                                                                   273 tests
 .env.example                                                             template for the connection settings (copy to .env)
 ```
